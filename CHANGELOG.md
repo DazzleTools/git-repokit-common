@@ -8,6 +8,38 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+## [0.4.5] - 2026-12-07
+
+> **For consuming projects:** pull the subtree. Nothing changes unless you run `afk.py install`. That edits your user Claude Code settings (it registers one hook) after copying them aside, and on Windows it creates one scheduled task. `afk.py uninstall` takes both away.
+
+### Added
+- **afk.py: leave sessions working while you are away** - `install`, `enroll`, `arm`, `morning`, `status`, `uninstall`
+  - one flag for the whole machine; a project enrols itself and any extra repositories named by `repos` under `[tool.repokit-common.afk]`
+  - `arm` refuses unless the hook is registered and behaves on canned commands, and every enrolled repository was snapshotted in the last 20 minutes
+  - `morning` reports what the hook blocked, the hook's faults, and what changed in each repository since arming, then disarms (the flag is kept in `armed-history/`)
+- **afk_hook.py: no stalled sessions** - while armed, a command an ask rule would hold for approval is refused at once, with a hint naming a route that needs none
+  - reads the user's ask rules and those of the project the session works in
+  - only ever blocks; fails open (a fault is logged and the call proceeds)
+  - reads settings saved with a byte-order mark, and logs a settings file it cannot read to `faults.log` (zero rules would otherwise block nothing)
+  - reads `Bash(x *)` rules as prefix rules, like Claude Code, and `PowerShell(...)` rules for the PowerShell tool
+  - splitting a command into its parts is best effort (escaped quotes, a lone `&`, `$(...)` and prefixes such as `sudo` are not followed); a part it misses waits at the usual prompt
+- **Levels: what runs unprompted while away** - `afk_policy.json` lists ordered levels and the exact ask rules each class lifts
+  - a hook cannot override an ask rule (Claude Code's permissions documentation), so `arm --level full` removes those rules from the user settings until `morning`
+  - the default `full` lifts `mkdir`/`md` and `cp`/`copy`/`Copy-Item`, never `xcopy` or `robocopy` (`robocopy /MIR` deletes)
+  - settings are edited after a byte copy, written atomically, read back, checked by running the real hook against them, and restored byte for byte (merged back instead when something else changed them meanwhile)
+  - an interrupted `arm` cannot lose the rules: the plan (the copy, the rules to lift) is written into the flag, atomically, before the settings are touched, and any failure after the edit, Ctrl-C and timeouts included, puts them back at once; a hard crash leaves the plan for `morning`
+  - `morning` restores the settings before anything else and disarms only once that succeeded; one repository's error no longer stops it; an unreadable flag makes it refuse, name the newest arm-time copy, and recover from it with `morning --use-backup <copy>`
+  - the merge-back (when the settings changed while armed) copies the file first and adds no rule twice
+- **afk_snapshot.py: a recoverable copy of the working trees** - `save`, `list`, `restore`, `prune`
+  - through a temporary index, so it works while another process holds the index lock; never touches the index, the working tree, HEAD or a branch
+  - stores raw bytes, so a restore is byte-identical even under `core.autocrlf`
+  - writes nothing when unchanged, but records each run, so a quiet repository is not mistaken for a stopped timer
+  - prunes refs only: all of 48 hours, then one a day to 14 days
+
+### Fixed
+- **The suite runs from PowerShell too** - tests that called `sh` or `bash` from PATH failed or skipped outside Git Bash, where `sh` is missing and `bash` is the WSL launcher; every test now finds git's own shell beside `git.exe`, through one shared lookup instead of three copies
+- **The suite never collects `private/`** - the vault can hold frozen copies of test files whose names match the real ones, which stopped collection with an "import file mismatch"
+
 ## [0.4.4] - 2026-11-07
 
 > **For consuming projects:** pull the subtree; no re-install. Private files are now checked at push as well as at commit. Files a project already pushed never block it. For a remote that is itself private, set `git config repokit.allowPrivatePush true` in that clone. Agents and CI are never asked a question: they get a refusal with a fixed-format line to read.
@@ -430,7 +462,9 @@ First consumer: `DazzleTools/dazzlelink` (file-association scripts live in `scri
 
 All project-specific hardcoding (`wtf-restarted`, `comfydbg`) was replaced with auto-detection or `$placeholder` variables. Project-level files (`.github/`, `CONTRIBUTING.md`, `.repokit.json`, `.vscode/`) were substituted with real values for `git-repokit-common`.
 
-[Unreleased]: https://github.com/DazzleTools/git-repokit-common/compare/v0.4.3...HEAD
+[Unreleased]: https://github.com/DazzleTools/git-repokit-common/compare/v0.4.5...HEAD
+[0.4.5]: https://github.com/DazzleTools/git-repokit-common/compare/v0.4.4...v0.4.5
+[0.4.4]: https://github.com/DazzleTools/git-repokit-common/compare/v0.4.3...v0.4.4
 [0.4.3]: https://github.com/DazzleTools/git-repokit-common/compare/v0.4.2...v0.4.3
 [0.4.2]: https://github.com/DazzleTools/git-repokit-common/compare/v0.4.1...v0.4.2
 [0.4.1]: https://github.com/DazzleTools/git-repokit-common/compare/v0.4.0...v0.4.1

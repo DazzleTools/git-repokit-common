@@ -32,4 +32,7 @@ def _vendored():
     return bool(_git("--show-superproject-working-tree"))  # a submodule
 
 
-collect_ignore = ["tests"] if _vendored() else []
+# private/ is the project's vault (its own repository, never pushed): it can
+# hold frozen copies of tests whose names match the real ones, and pytest
+# then refuses both ("import file mismatch"). Nothing in it is ever collected.
+collect_ignore = ["private"] + (["tests"] if _vendored() else [])

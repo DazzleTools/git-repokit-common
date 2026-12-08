@@ -12,10 +12,11 @@ Ordered by consequence score, highest first.
 import os
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
+
+from _shells import git_shell
 
 ROOT = Path(__file__).resolve().parents[1]
 INSTALLER = ROOT / "install-hooks.sh"
@@ -25,16 +26,7 @@ pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="git not ins
 
 
 def _bash():
-    """Git's own bash on Windows (never WSL's System32 bash); bash on PATH elsewhere."""
-    if sys.platform == "win32":
-        git = Path(shutil.which("git")).resolve()
-        # git.exe lives in <Git>/cmd, <Git>/bin or <Git>/mingw64/bin; bash in <Git>/bin.
-        for base in list(git.parents)[:3]:
-            for cand in (base / "bin" / "bash.exe", base / "usr" / "bin" / "bash.exe"):
-                if cand.is_file():
-                    return str(cand)
-        return None
-    return shutil.which("bash")
+    return git_shell("bash")
 
 
 def _env():

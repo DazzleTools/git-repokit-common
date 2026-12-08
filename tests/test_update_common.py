@@ -20,6 +20,8 @@ from pathlib import Path
 
 import pytest
 
+from _shells import git_shell
+
 REPO = Path(__file__).resolve().parents[1]
 TOOLS = ("update-common.sh", "sync-versions.py", "repokit_config.py")
 
@@ -47,14 +49,7 @@ def _git(cwd, *args, check=True):
 
 
 def _bash():
-    """git's own bash (Git for Windows ships one; WSL's bash would not see C:)."""
-    git = shutil.which("git")
-    if git and os.name == "nt":
-        root = Path(git).resolve().parents[1]
-        for cand in (root / "bin" / "bash.exe", root / "usr" / "bin" / "bash.exe"):
-            if cand.exists():
-                return str(cand)
-    return shutil.which("bash")
+    return git_shell("bash")
 
 
 def _subtree_available():

@@ -20,6 +20,8 @@ from pathlib import Path
 
 import pytest
 
+from _shells import git_shell
+
 HOOK = Path(__file__).resolve().parents[1] / "hooks" / "pre-commit"
 
 pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="git not installed")
@@ -190,9 +192,11 @@ def test_private_file_is_blocked_in_a_clone(repo):
 def test_hook_blocks_when_it_cannot_list_staged_files(repo, tmp_path):
     """CONSEQUENCE: 9 (safety) -- a guard that cannot run must never read as a guard that passed: no staged list, no commit."""
     root, hooks = repo
-    sh = shutil.which("sh")
+    # The shell itself, not git's launcher: the launcher would put the real
+    # git ahead of the stand-in below (see tests/_shells.py).
+    sh = git_shell("sh", launcher=False)
     if sh is None:
-        pytest.skip("no sh on PATH")
+        pytest.skip("git's sh not found")
     (root / "docs").mkdir()
     (root / "docs" / "page.md").write_text("x\n")
     _git(root, "add", "docs/page.md")
@@ -211,7 +215,10 @@ def test_hook_blocks_when_it_cannot_list_staged_files(repo, tmp_path):
         f'exec "{real_git}" "$@"\n'
     )
     (shim / "git").chmod(0o755)
-    env = dict(os.environ, PATH=str(shim) + os.pathsep + os.environ.get("PATH", ""))
+    # The stand-in first, then the shell's own folder for the hook's tools
+    # (cat, grep, ...), which PowerShell's PATH lacks.
+    env = dict(os.environ, PATH=os.pathsep.join([str(shim), str(Path(sh).parent),
+                                                 os.environ.get("PATH", "")]))
     result = subprocess.run([sh, str(hooks / "pre-commit")], cwd=root, env=env,
                             capture_output=True, text=True, encoding="utf-8", errors="replace")
     out = result.stdout + result.stderr

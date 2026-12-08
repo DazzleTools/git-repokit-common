@@ -1,0 +1,17 @@
+{
+  "_what": "afk.py's levels: an ordered list, lowest first. `afk.py arm --level L` lifts, until morning, the exact ask rules of every class whose unlocked_at is at or below L, from the user's settings (a hook cannot override an ask rule). At blocks-only nothing is lifted: the hook only turns asks into instant refusals with a route. To widen a level, add a class naming the exact ask-rule strings it lifts. `routes` replaces the hook's hint for a kind of command (delete, mkdir, git-add, git-commit, copy, otherwise).",
+  "levels": ["blocks-only", "full"],
+  "classes": {
+    "mkdir": {
+      "unlocked_at": "full",
+      "why": "creates folders and destroys nothing",
+      "ask_rules": ["Bash(mkdir:*)", "Bash(mkdir :*)", "Bash(md:*)", "Bash(md :*)"]
+    },
+    "copy": {
+      "unlocked_at": "full",
+      "why": "copies; a copy over an existing file also runs once lifted, and the 15-minute snapshot is the net. xcopy and robocopy are not lifted: robocopy /MIR deletes",
+      "ask_rules": ["Bash(cp:*)", "Bash(cp :*)", "Bash(copy:*)", "Bash(copy :*)", "Bash(Copy-Item:*)", "Bash(Copy-Item :*)"]
+    }
+  },
+  "routes": {}
+}

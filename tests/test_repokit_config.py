@@ -17,6 +17,8 @@ from pathlib import Path
 
 import pytest
 
+from _shells import git_shell
+
 TOOL = Path(__file__).resolve().parents[1] / "repokit_config.py"
 _spec = importlib.util.spec_from_file_location("repokit_config", TOOL)
 RC = importlib.util.module_from_spec(_spec)
@@ -153,9 +155,9 @@ def test_shell_output_is_safe_to_eval_and_unset_keys_are_empty(tmp_path, capsys)
     assert RC.main(["--shell", "test-command", "private-patterns", "print-warning",
                     "--start", str(tool.parent)]) == 0
     out = capsys.readouterr().out
-    sh = shutil.which("sh")
+    sh = git_shell("sh")
     if sh is None:
-        pytest.skip("no sh on PATH")
+        pytest.skip("git's sh not found")
     script = out + 'printf "%s|%s|%s" "$REPOKIT_TEST_COMMAND" "$REPOKIT_PRIVATE_PATTERNS" "$REPOKIT_PRINT_WARNING"'
     r = subprocess.run([sh, "-c", script], capture_output=True, text=True)
     assert r.stdout == "python t.py && echo 'done' $HOME|private/\nconvos/|"

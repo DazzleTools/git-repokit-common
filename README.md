@@ -67,6 +67,10 @@ repokit-common: refused push=private-content reason=private-branch ref=private f
 ### Claude Code Session Tools
 - **search_sesslog.py** -- Search Claude Code JSONL session transcripts
 - **extract_tool_result.py** -- Find and extract tool results from session data
+- **afk.py** -- Leave Claude Code sessions working while you are away, without them stalling on a permission prompt and without losing work. `install` once per machine (copies the files into `${CLAUDE_USER_DIR:-~/claude}/hooks/afk`, registers the hook, sets up a snapshot every 15 minutes); `enroll` once per project; `arm [--level full|blocks-only]` before you leave; `morning` when you are back (settings restored first, then what was blocked and what changed; if its flag is unreadable it refuses and names the arm-time copy for `morning --use-backup <copy>`); `status`; `uninstall`. Inert until `afk.py install`: a project that vendors repokit-common carries these files, and nothing in it changes until someone installs them; enrolling is always a deliberate per-project step
+  - While armed, **afk_hook.py** refuses at once any command an ask rule would hold for approval, with a hint naming a route that needs none. A hook cannot override an ask rule, so the levels in `afk_policy.json` say which classes of command `arm` lifts from your user settings until `morning` (the default `full` lifts `mkdir` and `cp`/`Copy-Item`, never `robocopy`). Settings are edited only after a byte copy, atomically, with a read-back, and restored byte for byte (or merged back, if something else changed them meanwhile).
+  - **afk_snapshot.py** snapshots each enrolled repository's whole working tree (tracked, staged, untracked) into `refs/afk-snapshots/` through a temporary index: safe beside live sessions, raw bytes so a restore is exact, nothing written when unchanged; `restore REF PATH` writes into a scratch folder, never over the live tree
+  - A project enrols extra repositories (a notes vault, say) with `repos = ["private"]` under `[tool.repokit-common.afk]`
 
 ### CLI Demo Recording (`demo/`)
 - **demo/build_demo.py** -- Build CLI demo recordings

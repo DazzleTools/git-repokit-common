@@ -23,6 +23,8 @@ from pathlib import Path
 
 import pytest
 
+from _shells import git_shell
+
 ROOT = Path(__file__).resolve().parents[1]
 HOOK = ROOT / "hooks" / "pre-push"
 CONFIG_TOOL = ROOT / "repokit_config.py"
@@ -501,9 +503,9 @@ def test_profiles_are_found_when_the_hook_is_run_by_a_relative_path_from_a_subfo
     _git(root, "add", "-A")
     _git(root, "commit", "-q", "-m", "c", hooks_dir=hooks)
     sha = _git(root, "rev-parse", "HEAD").stdout.strip()
-    bash = shutil.which("bash")
+    bash = git_shell("bash")
     if bash is None:
-        pytest.skip("bash not found")
+        pytest.skip("git's bash not found")
     r = subprocess.run([bash, "../.git/hooks/pre-push", "origin", "unused"], cwd=root / "sub",
                        input=f"refs/heads/main {sha} refs/heads/main {'0' * 40}\n",
                        capture_output=True, text=True, encoding="utf-8", errors="replace")
@@ -793,7 +795,10 @@ def test_without_dash_p_the_fallback_still_keeps_the_root_off_sys_path(repo, tmp
               f'exec "{real}" "$@"\n')
     shim.chmod(0o755)
     monkeypatch.setenv("PATH", str(shim_dir) + os.pathsep + os.environ["PATH"])
-    probe = subprocess.run(["sh", "-c", "python -P -c ''; echo rc=$?"], capture_output=True, text=True)
+    sh = git_shell("sh")
+    if sh is None:
+        pytest.skip("git's sh not found")
+    probe = subprocess.run([sh, "-c", "python -P -c ''; echo rc=$?"], capture_output=True, text=True)
     if "rc=2" not in probe.stdout:
         pytest.skip("could not put a python shim in front of the real python")
     r, out, landed = _push(repo, {
