@@ -53,6 +53,7 @@ import time
 HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import afk_snapshot  # noqa: E402
+from repokit_config import no_window_flags  # noqa: E402
 
 USER_DIR = pathlib.Path(os.environ.get("CLAUDE_USER_DIR") or pathlib.Path.home() / "claude")
 HOME = pathlib.Path(os.environ.get("REPOKIT_AFK_HOME") or USER_DIR / "hooks" / "afk")
@@ -194,7 +195,7 @@ def hook_verdict(tool, cmd, cwd=None):
         payload = json.dumps({"session_id": "afk-check", "tool_name": tool, "cwd": cwd or str(HOME),
                               "tool_input": {"command": cmd}})
         return subprocess.run([sys.executable, "-I", str(HOME / "afk_hook.py")], input=payload.encode("utf-8"),
-                              capture_output=True, env=env, timeout=30).returncode
+                              capture_output=True, env=env, timeout=30, creationflags=no_window_flags()).returncode
 
 
 CANNED = [("Bash", "rm -rf build && echo done", 2), ("PowerShell", "Remove-Item -Recurse -Force build", 2),
@@ -251,7 +252,8 @@ def install(schedule=True):
         say("afk: FAILED: the installed hook does not behave: " + "; ".join(bad))
         return 1
     if sys.platform == "win32" and schedule:
-        r = subprocess.run(scheduler_command("create"), capture_output=True, text=True, errors="replace")
+        r = subprocess.run(scheduler_command("create"), capture_output=True, text=True, errors="replace",
+                           creationflags=no_window_flags())
         if r.returncode:
             say(f"afk: FAILED: the snapshot task: {(r.stdout + r.stderr).strip()[:200]}")
             return 1
@@ -275,7 +277,7 @@ def install_check(tool, cmd):
         env = dict(os.environ, REPOKIT_AFK_HOME=tmp, REPOKIT_AFK_SETTINGS=str(canned))
         payload = json.dumps({"session_id": "afk-install-check", "tool_name": tool, "tool_input": {"command": cmd}})
         return subprocess.run([sys.executable, "-I", str(HOME / "afk_hook.py")], input=payload.encode("utf-8"),
-                              capture_output=True, env=env, timeout=30).returncode
+                              capture_output=True, env=env, timeout=30, creationflags=no_window_flags()).returncode
 
 
 def uninstall():
@@ -300,7 +302,8 @@ def uninstall():
         else:
             say("  the hook was not registered")
     if sys.platform == "win32":
-        r = subprocess.run(scheduler_command("delete"), capture_output=True, text=True, errors="replace")
+        r = subprocess.run(scheduler_command("delete"), capture_output=True, text=True, errors="replace",
+                           creationflags=no_window_flags())
         say(f"  the snapshot task: {'removed' if r.returncode == 0 else 'not found'}")
     say(f"uninstalled. The files in {HOME} are kept (projects, logs, backups); remove them yourself if you want.")
     return 0

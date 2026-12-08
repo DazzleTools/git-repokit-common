@@ -181,6 +181,45 @@ def test_prune_keeps_two_days_then_one_a_day_to_fourteen(tmp_path):
     assert sorted(refs(p)) == sorted(keep)
 
 
+# ---- no console window per git call: the timer runs under pythonw, which has no console ----
+
+def test_every_git_call_asks_for_no_console_window(tmp_path, monkeypatch):
+    import repokit_config
+    repo = make_repo(tmp_path / "r")
+    seen, real = [], subprocess.run
+
+    def spy(*args, **kwargs):
+        seen.append(kwargs.get("creationflags", "not passed"))
+        return real(*args, **kwargs)
+    monkeypatch.setattr(subprocess, "run", spy)
+    snap.git(repo, ["rev-parse", "HEAD"])
+    repokit_config._git(repo, "--show-toplevel")
+    want = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+    assert seen == [want, want]
+
+
+@pytest.mark.parametrize("platform", ["win32", "linux", "darwin"])
+def test_the_flag_is_create_no_window_on_windows_only(monkeypatch, platform):
+    import repokit_config
+    monkeypatch.setattr(repokit_config.subprocess, "CREATE_NO_WINDOW", 0x08000000, raising=False)
+    monkeypatch.setattr(repokit_config.sys, "platform", platform)
+    assert repokit_config.no_window_flags() == (0x08000000 if platform == "win32" else 0)
+
+
+def test_every_subprocess_call_in_the_afk_tools_passes_creationflags():
+    import ast
+    missing = []
+    for name in ("afk.py", "afk_snapshot.py", "repokit_config.py"):
+        tree = ast.parse((ROOT / name).read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                    and isinstance(node.func.value, ast.Name) and node.func.value.id == "subprocess"
+                    and node.func.attr in ("run", "Popen", "call", "check_call", "check_output")
+                    and not any(k.arg == "creationflags" for k in node.keywords)):
+                missing.append(f"{name}:{node.lineno}")
+    assert not missing, f"a subprocess call without creationflags opens a window from the timer: {missing}"
+
+
 def test_a_folder_that_is_not_a_work_tree_is_refused(tmp_path):
     code, out = cli("save", "--repo", str(tmp_path / "not-a-repo"))
     assert code == 2 and "REFUSED" in out

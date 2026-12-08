@@ -73,7 +73,8 @@ def git(repo, args, env=None, data=None, check=True):
     variables (repokit_config.sanitized_git_env); returns stdout as bytes."""
     e = repokit_config.sanitized_git_env()
     e.update(env or {})
-    p = subprocess.run(["git", "-C", str(repo), *args], input=data, capture_output=True, env=e)
+    p = subprocess.run(["git", "-C", str(repo), *args], input=data, capture_output=True, env=e,
+                       creationflags=repokit_config.no_window_flags())  # no window per git call from the timer
     if check and p.returncode:
         raise GitError(f"git {' '.join(args[:3])} exited {p.returncode}: "
                        f"{p.stderr.decode('utf-8', 'replace').strip()[:300]}")

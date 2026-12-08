@@ -8,6 +8,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+## [0.4.6] - 2026-12-08
+
+> **For consuming projects:** pull the subtree. If you installed the AFK tools, run `afk.py install --no-schedule` from the new copy to update the installed files; your scheduled task and policy are kept.
+
+### Fixed
+- **No console windows from the AFK snapshot timer** - on Windows, the snapshot timer opened a console window for each git command it ran, a burst of about 20 every 15 minutes; the AFK tools now start git and Python without a console window of their own
+
 ## [0.4.5] - 2026-12-07
 
 > **For consuming projects:** pull the subtree. Nothing changes unless you run `afk.py install`. That edits your user Claude Code settings (it registers one hook) after copying them aside, and on Windows it creates one scheduled task. `afk.py uninstall` takes both away.
@@ -462,7 +469,8 @@ First consumer: `DazzleTools/dazzlelink` (file-association scripts live in `scri
 
 All project-specific hardcoding (`wtf-restarted`, `comfydbg`) was replaced with auto-detection or `$placeholder` variables. Project-level files (`.github/`, `CONTRIBUTING.md`, `.repokit.json`, `.vscode/`) were substituted with real values for `git-repokit-common`.
 
-[Unreleased]: https://github.com/DazzleTools/git-repokit-common/compare/v0.4.5...HEAD
+[Unreleased]: https://github.com/DazzleTools/git-repokit-common/compare/v0.4.6...HEAD
+[0.4.6]: https://github.com/DazzleTools/git-repokit-common/compare/v0.4.5...v0.4.6
 [0.4.5]: https://github.com/DazzleTools/git-repokit-common/compare/v0.4.4...v0.4.5
 [0.4.4]: https://github.com/DazzleTools/git-repokit-common/compare/v0.4.3...v0.4.4
 [0.4.3]: https://github.com/DazzleTools/git-repokit-common/compare/v0.4.2...v0.4.3

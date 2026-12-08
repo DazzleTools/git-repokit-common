@@ -126,10 +126,23 @@ def sanitized_git_env():
     return env
 
 
+def no_window_flags():
+    """``creationflags`` for a ``subprocess`` call that starts a console
+    program (git, python): ``CREATE_NO_WINDOW`` on Windows, 0 elsewhere.
+
+    A caller with no console of its own (pythonw under Task Scheduler, say)
+    otherwise gives every console child a console window of its own, so a
+    timed job flashes one window per git call. Not ``DETACHED_PROCESS``: a
+    child with no console at all opens windows again for its own children.
+    """
+    return getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
+
+
 def _git(start, *args):
     try:
         r = subprocess.run(["git", "-C", str(start), "rev-parse", *args],
-                           capture_output=True, text=True, env=sanitized_git_env())
+                           capture_output=True, text=True, env=sanitized_git_env(),
+                           creationflags=no_window_flags())
     except OSError:
         return ""
     return r.stdout.strip() if r.returncode == 0 else ""
