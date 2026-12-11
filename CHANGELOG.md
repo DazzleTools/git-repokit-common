@@ -8,6 +8,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+## [0.4.8] - 2026-12-10
+
+> **For consuming projects:** pull the subtree. If you installed the AFK tools, run `afk.py install` from the new copy. The shape guard below acts in every session, armed or not; turn it off with `"shape_guard": false` in `afk_policy.json`.
+
+### Added
+
+- **AFK: the shape guard.** Armed or not, the hook refuses a Bash chain that changes folder and then runs a git command your ask list catches (`cd repo && git add x`), which would otherwise wait for approval every time, and names the single call that does the same without a prompt (`git -C repo add x`). Nothing in the refused chain runs. Turn it off with `"shape_guard": false` in `afk_policy.json`.
+
+### Fixed
+
+- **AFK: commands hidden in a line are found.** While armed, the hook now finds a command your ask list catches after a single `&`, inside `$(...)` or backticks (in double quotes too), behind `sudo`, `env`, `nohup`, `time`, `exec`, `command` or `VAR=1`, and after an escaped quote (`\"` in Bash, `` `" `` in PowerShell). Before, such a command was not refused and waited at the usual prompt.
+
 ## [0.4.7] - 2026-12-10
 
 > **For consuming projects:** pull the subtree. If you installed the AFK tools, run `afk.py install` from the new copy. If an earlier version created the scheduled task `repokit-afk-snapshot`, delete it yourself: `schtasks /Delete /TN repokit-afk-snapshot /F`.
@@ -483,7 +495,8 @@ First consumer: `DazzleTools/dazzlelink` (file-association scripts live in `scri
 
 All project-specific hardcoding (`wtf-restarted`, `comfydbg`) was replaced with auto-detection or `$placeholder` variables. Project-level files (`.github/`, `CONTRIBUTING.md`, `.repokit.json`, `.vscode/`) were substituted with real values for `git-repokit-common`.
 
-[Unreleased]: https://github.com/DazzleTools/git-repokit-common/compare/v0.4.7...HEAD
+[Unreleased]: https://github.com/DazzleTools/git-repokit-common/compare/v0.4.8...HEAD
+[0.4.8]: https://github.com/DazzleTools/git-repokit-common/compare/v0.4.7...v0.4.8
 [0.4.7]: https://github.com/DazzleTools/git-repokit-common/compare/v0.4.6...v0.4.7
 [0.4.6]: https://github.com/DazzleTools/git-repokit-common/compare/v0.4.5...v0.4.6
 [0.4.5]: https://github.com/DazzleTools/git-repokit-common/compare/v0.4.4...v0.4.5

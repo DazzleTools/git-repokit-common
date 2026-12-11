@@ -1,5 +1,5 @@
 {
-  "_what": "afk.py's levels: an ordered list, lowest first. `afk.py arm --level L` lifts, until morning, the exact ask rules of every class whose unlocked_at is at or below L, from the user's settings (a hook cannot override an ask rule). At blocks-only nothing is lifted: the hook only turns asks into instant refusals with a route. To widen a level, add a class naming the exact ask-rule strings it lifts. `routes` replaces the hook's hint for a kind of command (delete, mkdir, git-add, git-commit, copy, otherwise).",
+  "_what": "afk.py's levels: an ordered list, lowest first. `afk.py arm --level L` lifts, until morning, the exact ask rules of every class whose unlocked_at is at or below L, from the user's settings (a hook cannot override an ask rule). At blocks-only nothing is lifted: the hook only turns asks into instant refusals with a route. To widen a level, add a class naming the exact ask-rule strings it lifts. `routes` replaces the hook's hint for a kind of command (delete, mkdir, git-add, git-commit, copy, otherwise). The shape guard runs armed or not: it refuses a Bash chain that changes folder (cd or pushd) and then runs a git command an ask rule catches, naming the git -C calls to run instead; add \"shape_guard\": false to turn it off.",
   "levels": ["blocks-only", "full"],
   "classes": {
     "mkdir": {

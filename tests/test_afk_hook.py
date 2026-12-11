@@ -75,7 +75,7 @@ def test_forms_that_never_match_an_ask_rule_pass(home, settings, cmd):
 
 
 @pytest.mark.parametrize("cmd, hint", [
-    ("cd /work/repo && git add .", "git -C <repo> add --"),
+    ("git add .", "git -C <repo> add --"),
     ("git commit -m wip", "license unattended commits"),
     ("mkdir -p build/x", "Write tool"),
     ("git push", "note it for later"),
@@ -166,9 +166,113 @@ def test_powershell_rules_apply_to_the_powershell_tool_only(home, tmp_path):
     assert run(home, str(s), "Remove-Item -Recurse build", tool="Bash")[0] == 0
 
 
+# ---- the shape guard: armed or not, for the Bash tool ----------------------------------
+
+def test_shape_guard_refuses_a_cd_then_git_chain_unarmed(home, settings):
+    code, err = run(home, str(settings), "cd /work/repo && git add .")
+    assert code == 2 and "shape guard" in err and "Nothing has run" in err
+    assert "`git -C /work/repo add .`" in err and "matches the ask rule `git add`" in err
+    block = json.loads((home / "blocks.jsonl").read_text(encoding="utf-8").splitlines()[0])
+    assert block["kind"] == "shape"
+
+
+def test_shape_guard_wins_over_the_armed_route(home, settings):
+    arm(home)
+    code, err = run(home, str(settings), "cd /work/repo && git commit -m wip")
+    assert code == 2 and "shape guard" in err and "`git -C /work/repo commit -m wip`" in err
+
+
+@pytest.mark.parametrize("cmd, call", [
+    ("cd /work && cd repo && git add x", "`git -C /work -C repo add x`"),  # git reads a second -C relative to the first
+    ('cd "/work/my repo" && git add x', '`git -C "/work/my repo" add x`'),  # the folder word for word, quotes kept
+    ("pushd /work/repo; git commit -m wip", "`git -C /work/repo commit -m wip`"),
+    ("(cd /work/repo && git add x)", "`git -C /work/repo add x`"),
+    ("cd /work/repo && git add x 2>&1", "`git -C /work/repo add x 2>&1`"),  # a redirection's & stays in its call
+    ("cd /work/repo && sudo git add x", "`git -C /work/repo add x`"),  # the wrapper is not part of the git call
+    ("ls && cd /work/repo && make && git add x", "`ls`; `make` (it ran in /work/repo: give it that folder its own way); "
+                                                 "`git -C /work/repo add x`"),
+])
+def test_shape_guard_names_the_single_calls(home, settings, cmd, call):
+    code, err = run(home, str(settings), cmd)
+    assert code == 2 and call in err
+
+
+@pytest.mark.parametrize("cmd", [
+    "cd /work/repo && git status",          # no ask rule catches it
+    "cd /work/repo && make",                # no git at all
+    "cd && git add x",                      # cd alone: no folder to name
+    "cd - && git add x",                    # back to the last folder: none to name
+    "git -C /work/repo add -- x",           # already the right shape
+    "git add x && cd /work/repo",           # the git part runs before the cd
+    "echo 'cd x && git add y'",             # inside quotes: one part, an echo
+    "cd /work/repo",
+])
+def test_shape_guard_leaves_other_chains_alone(home, settings, cmd):
+    assert run(home, str(settings), cmd)[0] == 0
+
+
+def test_shape_guard_is_for_the_bash_tool_only(home, settings):
+    assert run(home, str(settings), "cd /work/repo; git add x", tool="PowerShell")[0] == 0
+
+
+def test_the_policy_can_turn_the_shape_guard_off(home, settings):
+    (home / "afk_policy.json").write_text(json.dumps({"shape_guard": False}), encoding="utf-8")
+    assert run(home, str(settings), "cd /work/repo && git add .")[0] == 0
+    arm(home)
+    code, err = run(home, str(settings), "cd /work/repo && git add .")
+    assert code == 2 and "shape guard" not in err and "git -C <repo> add --" in err, "armed, the ask block still applies"
+
+
 def test_the_policy_can_replace_a_route(home, settings):
     arm(home)
     (home / "afk_policy.json").write_text(json.dumps({"routes": {"delete": "use the project's trash script"}}),
                                          encoding="utf-8")
     code, err = run(home, str(settings), "rm -rf build")
     assert code == 2 and "use the project's trash script" in err
+
+
+# ---- the splitter: a command an ask rule catches is found wherever it hides in the line ----
+
+@pytest.mark.parametrize("cmd", [
+    "echo start & rm -rf build",                      # a single & runs both
+    "echo $(rm -rf build)",                           # inside a substitution
+    'echo "$(rm -rf build)"',                         # a substitution still runs inside double quotes
+    "echo `rm -rf build`",                            # backticks in Bash
+    "echo $(ls $(rm -rf build))",                     # nested
+    'echo \\"; rm -rf build',                         # an escaped quote opens no string
+    'echo "a \\" b"; rm -rf build',                   # nor closes one
+    "sudo rm -rf build",
+    "sudo -u builder rm -rf build",
+    "VERBOSE=1 rm -rf build",
+    'env A=1 B="x y" rm -rf build',
+    "nohup rm -rf build",
+    "ls |& rm -rf build",                             # |& pipes stderr too
+])
+def test_a_hidden_ask_rule_command_is_found(home, settings, cmd):
+    arm(home)
+    code, err = run(home, str(settings), cmd)
+    assert code == 2 and "rm -rf build" in err, err
+
+
+@pytest.mark.parametrize("cmd", [
+    "echo '$(rm -rf build)'",                         # single quotes: nothing runs
+    "echo 'a & rm -rf build'",
+    "command -v rm",                                  # looks rm up; runs nothing
+    "make 2>&1 && ls",                                # a redirection's & does not split
+    "make &> build.log; ls",
+    "echo $((1 + 2))",                                # arithmetic, not a command
+    "env | sort",
+])
+def test_quoted_or_redirected_forms_still_pass(home, settings, cmd):
+    arm(home)
+    assert run(home, str(settings), cmd)[0] == 0
+
+
+def test_powershell_escapes_with_the_backtick_not_the_backslash(home, settings):
+    arm(home)
+    # A path ending in a backslash closes the string: the Remove-Item after it runs.
+    assert run(home, str(settings), 'Write-Output "C:\\temp\\"; Remove-Item build', tool="PowerShell")[0] == 2
+    # A backtick-escaped quote keeps the string open: everything after it is text.
+    assert run(home, str(settings), 'Write-Output "a`"; Remove-Item build"', tool="PowerShell")[0] == 0
+    # The call operator is not a command of its own.
+    assert run(home, str(settings), "& Remove-Item build", tool="PowerShell")[0] == 2
