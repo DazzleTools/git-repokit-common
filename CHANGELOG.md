@@ -8,6 +8,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+## [0.4.7] - 2026-12-10
+
+> **For consuming projects:** pull the subtree. If you installed the AFK tools, run `afk.py install` from the new copy. If an earlier version created the scheduled task `repokit-afk-snapshot`, delete it yourself: `schtasks /Delete /TN repokit-afk-snapshot /F`.
+
+### Changed
+
+- **AFK: no more snapshot timer.** `afk.py arm` takes a snapshot of every enrolled repository before it arms, and `morning` takes another; nothing runs in between. `arm` no longer needs an earlier snapshot. `install` no longer creates a scheduled task, `install --no-schedule` is gone, and `uninstall` no longer looks for a task.
+- **AFK: morning tells you what happened.** Besides what was blocked and the diff since arm, the morning report lists, for each repository, the commits made since arm (and says so if history was rewritten), the files added and the files deleted since arm, and the files that more than one of those commits changed: where sessions working side by side may have written over each other, so the first places to read. It ends by suggesting `/recap-catchmeup` for the story behind them.
+- **AFK: `status`** shows each repository's newest snapshot and when it was taken, or that arm will take the first one.
+
+### Removed
+
+- AFK's run record (`afk-snapshot.last` in each repository's git directory), which only told a quiet repository from a stopped timer. An old one left behind is harmless and can be deleted.
+
 ## [0.4.6] - 2026-12-08
 
 > **For consuming projects:** pull the subtree. If you installed the AFK tools, run `afk.py install --no-schedule` from the new copy to update the installed files; your scheduled task and policy are kept.
@@ -469,7 +483,8 @@ First consumer: `DazzleTools/dazzlelink` (file-association scripts live in `scri
 
 All project-specific hardcoding (`wtf-restarted`, `comfydbg`) was replaced with auto-detection or `$placeholder` variables. Project-level files (`.github/`, `CONTRIBUTING.md`, `.repokit.json`, `.vscode/`) were substituted with real values for `git-repokit-common`.
 
-[Unreleased]: https://github.com/DazzleTools/git-repokit-common/compare/v0.4.6...HEAD
+[Unreleased]: https://github.com/DazzleTools/git-repokit-common/compare/v0.4.7...HEAD
+[0.4.7]: https://github.com/DazzleTools/git-repokit-common/compare/v0.4.6...v0.4.7
 [0.4.6]: https://github.com/DazzleTools/git-repokit-common/compare/v0.4.5...v0.4.6
 [0.4.5]: https://github.com/DazzleTools/git-repokit-common/compare/v0.4.4...v0.4.5
 [0.4.4]: https://github.com/DazzleTools/git-repokit-common/compare/v0.4.3...v0.4.4

@@ -1,19 +1,19 @@
 """Tests for afk.py: install, enrol, snapshot, arm, morning, uninstall.
 
-These commands edit a user's Claude Code settings and create a scheduled
-task, so every test is structurally unable to reach the real ones:
-- an autouse fixture points REPOKIT_AFK_HOME, REPOKIT_AFK_USER_SETTINGS and
-  REPOKIT_AFK_SCHTASKS at tmp_path before anything runs, and every afk.py
-  call is a child process that inherits them;
-- the scheduler is a stub that only records its arguments;
+These commands edit a user's Claude Code settings, so every test is
+structurally unable to reach the real ones:
+- an autouse fixture points REPOKIT_AFK_HOME and REPOKIT_AFK_USER_SETTINGS at
+  tmp_path before anything runs, and every afk.py call is a child process
+  that inherits them;
 - a module fixture checks the real ~/.claude/settings.json byte for byte at
   the end.
+Commits made in the throwaway repositories pass -c commit.gpgsign=false, so
+no signing prompt can fire.
 """
 import json
 import os
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 import pytest
@@ -40,14 +40,10 @@ def sandbox(tmp_path, monkeypatch):
     settings = tmp_path / "settings.json"
     settings.write_text(json.dumps({"permissions": {"allow": ["Bash(ls:*)"], "ask": ASK},
                                     "hooks": {"PreToolUse": [OTHER_HOOK]}}, indent=4), encoding="utf-8")
-    stub = tmp_path / "schtasks-stub.cmd"
-    stub.write_text('@echo %*>>"%~dp0schtasks-calls.txt"\r\n@exit /b 0\r\n', encoding="utf-8")
     monkeypatch.setenv("REPOKIT_AFK_HOME", str(home))
     monkeypatch.setenv("REPOKIT_AFK_USER_SETTINGS", str(settings))
-    monkeypatch.setenv("REPOKIT_AFK_SCHTASKS", str(stub))
     monkeypatch.delenv("REPOKIT_AFK_SETTINGS", raising=False)
-    return {"home": home, "settings": settings, "original": settings.read_bytes(),
-            "calls": tmp_path / "schtasks-calls.txt"}
+    return {"home": home, "settings": settings, "original": settings.read_bytes()}
 
 
 def afk(*args):
@@ -90,13 +86,31 @@ def ask_now(sandbox):
 
 
 def ready(project):
-    """installed, enrolled, snapshotted"""
+    """installed and enrolled; no snapshot yet: arm takes the first one"""
     assert afk("install")[0] == 0
     assert afk("enroll", "--project", str(project))[0] == 0
-    assert afk("snapshot")[0] == 0
 
 
-def test_install_registers_once_and_schedules_the_timer(sandbox):
+def commit(repo, name, text, message):
+    (repo / name).write_text(text, encoding="utf-8")
+    git(repo, "add", "--", name)
+    git(repo, "-c", "user.email=t@example.invalid", "-c", "user.name=t", "-c", "commit.gpgsign=false",
+        "commit", "-q", "-m", message)
+
+
+def armed(*args):
+    """arm as a test's setup step: it must succeed, and when it does not the
+    failure shows arm's own output, not a later step's confusion."""
+    code, out = afk("arm", *args)
+    assert code == 0, f"setup: arm exited {code}:\n{out}"
+    return out
+
+
+def snapshot_refs(repo):
+    return git(repo, "for-each-ref", "--format=%(refname)", "refs/afk-snapshots/").split()
+
+
+def test_install_registers_once_and_schedules_nothing(sandbox):
     code, out = afk("install")
     home = sandbox["home"]
     assert code == 0, out
@@ -108,14 +122,19 @@ def test_install_registers_once_and_schedules_the_timer(sandbox):
     assert str(home / "afk_hook.py") in next(c for c in commands if "afk_hook.py" in c)
     backups = list((home / "settings-backups").glob("settings.json.*-install"))
     assert len(backups) == 1 and backups[0].read_bytes() == sandbox["original"]
-    if sys.platform == "win32":
-        call = sandbox["calls"].read_text(encoding="utf-8", errors="replace")
-        assert "/Create" in call and "repokit-afk-snapshot" in call and "afk.py" in call and "snapshot" in call
-        assert "/MO 15" in call
+    assert "one when you arm and one at morning" in out
     code, out = afk("install")
     assert code == 0 and "already registered" in out
     data = json.loads(sandbox["settings"].read_text(encoding="utf-8"))
     assert sum("afk_hook.py" in h["command"] for g in data["hooks"]["PreToolUse"] for h in g["hooks"]) == 1
+
+
+def test_no_scheduler_is_called_or_offered():
+    for name in ("afk.py", "afk_snapshot.py"):
+        source = (ROOT / name).read_text(encoding="utf-8").lower()
+        assert not any(word in source for word in ("schtasks", "crontab", "every 15")), f"{name} still schedules"
+    code, out = afk("install", "--no-schedule")
+    assert code == 2 and "unrecognized arguments: --no-schedule" in out
 
 
 def test_install_keeps_an_edited_policy(sandbox):
@@ -133,9 +152,9 @@ def test_install_refuses_without_user_settings(sandbox):
     assert code == 2 and "no user settings" in out
 
 
-def test_uninstall_removes_only_the_hook_and_the_timer(sandbox, project):
+def test_uninstall_removes_only_the_hook(sandbox, project):
     ready(project)
-    assert afk("arm")[0] == 0
+    armed()
     code, out = afk("uninstall")
     assert code == 2 and "armed" in out
     afk("morning")
@@ -145,8 +164,6 @@ def test_uninstall_removes_only_the_hook_and_the_timer(sandbox, project):
     commands = [h["command"] for g in data["hooks"]["PreToolUse"] for h in g["hooks"]]
     assert commands == ["python -I other_guard.py"]
     assert (sandbox["home"] / "projects.json").is_file(), "uninstall keeps the files"
-    if sys.platform == "win32":
-        assert "/Delete" in sandbox["calls"].read_text(encoding="utf-8", errors="replace")
 
 
 def test_enroll_finds_the_configured_repositories_and_snapshot_covers_them(sandbox, project):
@@ -174,26 +191,33 @@ def test_arm_refuses_until_everything_holds(sandbox, project):
     code, out = afk("arm")
     assert code == 2 and "nothing is enrolled" in out
     afk("enroll", "--project", str(project))
-    code, out = afk("arm")
-    assert code == 2 and "no snapshot" in out
-    old = int(time.time() - 45 * 60)  # an old snapshot, and no run since: a stopped timer
-    for repo in (project, project / "private"):
-        c = git(repo, "commit-tree", git(repo, "rev-parse", "HEAD^{tree}"), "-m", "old",
-                env={"GIT_COMMITTER_DATE": f"{old} +0000"})
-        git(repo, "update-ref", "refs/afk-snapshots/20000101-000000", c)
-    code, out = afk("arm")
-    assert code == 2 and "last ran 45 min ago" in out
-    afk("snapshot")
-    # The vault repository is quiet: its tree equals the old snapshot's, so no
-    # new snapshot is written -- only the run record. That must count as alive.
-    assert git(project / "private", "for-each-ref", "--format=%(refname)", "refs/afk-snapshots/").split() == \
-        ["refs/afk-snapshots/20000101-000000"]
     code, out = afk("arm", "--level", "warp")
     assert code == 2 and "unknown level" in out
     assert not (sandbox["home"] / "ARMED").exists()
-    code, out = afk("arm", "--level", "blocks-only")
-    assert code == 0 and "ARMED" in out, "a quiet repository (an old snapshot, a fresh run record) must arm"
     afk("morning")
+
+
+def test_arm_with_no_snapshot_yet_takes_the_first_one(sandbox, project):
+    ready(project)
+    assert snapshot_refs(project) == [] and snapshot_refs(project / "private") == []
+    code, out = afk("arm", "--level", "blocks-only")
+    assert code == 0 and "ARMED" in out, out
+    assert len(snapshot_refs(project)) == 1 and len(snapshot_refs(project / "private")) == 1
+    state = json.loads((sandbox["home"] / "ARMED").read_text(encoding="utf-8"))
+    assert state["heads"][str(project)] == git(project, "rev-parse", "HEAD")
+    afk("morning")
+
+
+def test_arm_on_an_unchanged_tree_reuses_the_newest_snapshot(sandbox, project):
+    ready(project)
+    assert afk("snapshot")[0] == 0
+    before = snapshot_refs(project)
+    armed("--level", "blocks-only")
+    assert snapshot_refs(project) == before, "an unchanged tree writes no new snapshot"
+    state = json.loads((sandbox["home"] / "ARMED").read_text(encoding="utf-8"))
+    assert state["snapshots"][str(project)] == before[0]
+    code, out = afk("morning")
+    assert code == 0 and "nothing changed in the working tree since arm time" in out and "commits since arm: none" in out
 
 
 def test_arm_full_lifts_the_rules_and_morning_restores_them(sandbox, project):
@@ -210,17 +234,51 @@ def test_arm_full_lifts_the_rules_and_morning_restores_them(sandbox, project):
     assert hook(home, "mkdir -p build/gen-x/tools/fixture", project) == 0
     assert hook(home, "rm -rf build", project) == 2
     (project / "a.txt").write_bytes(b"one\ntwo, written while away\n")
+    commit(project, "night-notes.md", "what the night's session found\n", "note: the night's findings")
+    (project / "draft.md").write_text("an uncommitted draft\n", encoding="utf-8")
     code, out = afk("morning")
     assert code == 0, out
     assert "blocked 1 command" in out and "rm -rf build" in out
     assert "a.txt" in out and "changed since arm time" in out
+    assert "commits since arm: 1" in out and "note: the night's findings" in out
+    assert "files added since arm: 2" in out and "night-notes.md" in out and "draft.md" in out
+    assert "/recap-catchmeup" in out
     assert sandbox["settings"].read_bytes() == before and "restored byte for byte" in out
     assert not (home / "ARMED").exists() and list((home / "armed-history").glob("ARMED.*"))
 
 
+def test_morning_lists_deletions_and_files_several_commits_changed(sandbox, project):
+    ready(project)
+    armed("--level", "blocks-only")
+    commit(project, "shared.md", "first session's line\n", "note: the first session")
+    commit(project, "solo.md", "only one commit\n", "note: a lone change")
+    commit(project, "shared.md", "second session's line\n", "note: the second session")
+    commit(project, "shared.md", "third\n", "note: a third")
+    commit(project, "also.md", "one\n", "note: twice, once")
+    commit(project, "also.md", "two\n", "note: twice, twice")
+    (project / "a.txt").unlink()  # deleted while away, not committed: the snapshots see it
+    code, out = afk("morning")
+    assert code == 0, out
+    section = out.split("files changed by more than one commit since arm", 1)[1].split("files added", 1)[0]
+    assert "(read these first for collisions): 2" in section, out
+    assert section.index("shared.md  (3 commits:") < section.index("also.md  (2 commits:"), "most commits first"
+    assert "solo.md" not in section, "a file one commit changed is not a candidate collision"
+    assert "files deleted since arm: 1" in out and "\n    a.txt" in out
+
+
+def test_morning_says_when_history_was_rewritten_while_armed(sandbox, project):
+    ready(project)
+    commit(project, "b.txt", "two\n", "second commit")
+    armed("--level", "blocks-only")
+    arm_head = git(project, "rev-parse", "HEAD")
+    git(project, "reset", "-q", "--hard", "HEAD~1")  # a throwaway repository under tmp_path
+    code, out = afk("morning")
+    assert code == 0 and "no longer descends from the arm-time HEAD" in out and arm_head[:12] in out, out
+
+
 def test_a_settings_change_while_armed_is_never_overwritten(sandbox, project):
     ready(project)
-    afk("arm")
+    armed()
     night = json.loads(sandbox["settings"].read_text(encoding="utf-8"))
     night["permissions"]["allow"].append("Bash(echo:*)")
     night["permissions"]["ask"].append("Bash(mkdir:*)")  # one lifted rule put back by hand at night
@@ -293,7 +351,7 @@ def test_ctrl_c_after_the_lift_puts_the_settings_back_at_once(sandbox, project):
 
 def test_a_corrupt_flag_refuses_to_disarm_until_a_copy_is_named(sandbox, project):
     ready(project)
-    afk("arm")
+    armed()
     flag = sandbox["home"] / "ARMED"
     flag.write_text('{"armed_at": 17', encoding="utf-8")  # cut off mid-write
     code, out = afk("morning")
@@ -308,7 +366,7 @@ def test_a_corrupt_flag_refuses_to_disarm_until_a_copy_is_named(sandbox, project
 def test_morning_restores_before_anything_else_can_fail(sandbox, project):
     ready(project)
     before = sandbox["settings"].read_bytes()
-    afk("arm")
+    armed()
     child = run_child("def broken(*a, **k):\n"
                       "    raise ValueError('the block log cannot be read')  # fails before the per-repository loop\n"
                       "afk._since = broken", command="morning")
@@ -323,7 +381,7 @@ def test_morning_restores_before_anything_else_can_fail(sandbox, project):
 @pytest.mark.parametrize("night_shape", [None, "not a list", 5])
 def test_morning_merges_back_into_odd_permission_shapes(sandbox, project, night_shape):
     ready(project)
-    afk("arm")
+    armed()
     night = json.loads(sandbox["settings"].read_text(encoding="utf-8"))
     if night_shape is None:
         night["permissions"] = None  # the whole table nulled while armed
@@ -341,7 +399,7 @@ def test_morning_merges_back_into_odd_permission_shapes(sandbox, project, night_
 def test_a_broken_repository_never_stops_the_restore(sandbox, project):
     ready(project)
     before = sandbox["settings"].read_bytes()
-    afk("arm")
+    armed()
     os.replace(project / "private", project.parent / "private-moved")
     code, out = afk("morning")
     assert code == 0 and "FAILED" in out, out
@@ -371,17 +429,12 @@ def test_odd_permission_shapes_read_as_no_rules_and_are_repaired_on_write():
     assert data == {"permissions": {"ask": ["Bash(rm:*)"]}, "other": 1}
 
 
-def test_the_real_scheduler_is_never_called_under_pytest(monkeypatch):
-    monkeypatch.delenv("REPOKIT_AFK_SCHTASKS")
-    sys.path.insert(0, str(ROOT))
-    import afk as module  # builds the command only; nothing is run
-    with pytest.raises(OSError, match="refusing to call the real scheduler"):
-        module.scheduler_command("create")
-
-
 def test_status_reports_without_changing_anything(sandbox, project):
     ready(project)
     before = sandbox["settings"].read_bytes()
     code, out = afk("status")
-    assert code == 0 and "not armed" in out and "registered" in out and "last run" in out
+    assert code == 0 and "not armed" in out and "registered" in out and "no snapshot yet (arm takes one)" in out
+    afk("snapshot")
+    code, out = afk("status")
+    assert code == 0 and "newest snapshot" in out and "taken" in out
     assert sandbox["settings"].read_bytes() == before

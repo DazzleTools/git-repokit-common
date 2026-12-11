@@ -1,19 +1,22 @@
 #!/usr/bin/env python3
 """afk.py -- leave Claude Code sessions working while you are away, safely.
 
-    python -I afk.py install [--no-schedule]   once per machine: the hook, the files, the snapshot timer
+    python -I afk.py install                    once per machine: the hook and the files
     python -I afk.py enroll [--project DIR]     once per project (default: the project of the current folder)
     python -I afk.py unenroll [--project DIR]
     python -I afk.py arm [--level LEVEL]        before you leave (default level: full)
     python -I afk.py morning                    when you are back
     python -I afk.py status
-    python -I afk.py snapshot                   what the timer runs: a snapshot of every enrolled repository
-    python -I afk.py uninstall                  remove the hook's registration and the timer (files are kept)
+    python -I afk.py snapshot                   a snapshot of every enrolled repository, by hand
+    python -I afk.py uninstall                  remove the hook's registration (files are kept)
 
 Three parts, one flag:
-- afk_snapshot.py takes a snapshot of every enrolled repository every 15
-  minutes (unchanged trees write nothing), through a temporary index, so a
-  file a session clobbers can be restored byte for byte.
+- afk_snapshot.py takes a snapshot of every enrolled repository when you arm
+  and again at morning (unchanged trees write nothing), through a temporary
+  index, so the state you left can be restored byte for byte. morning lists
+  the commits made since arm, the files added and deleted, and the files
+  more than one of those commits changed (where sessions may have written
+  over each other), and diffs the two snapshots.
 - afk_hook.py, while armed, refuses at once any command an ask rule would hold
   for your approval, with a hint naming a route that needs none. Nothing stalls.
 - The levels (afk_policy.json, an ordered list) say what runs unprompted while
@@ -34,7 +37,7 @@ Settings are only ever edited with a byte copy first (kept in
 settings-backups/), an atomic write that must parse, and a read-back.
 
 Environment for tests: REPOKIT_AFK_HOME, REPOKIT_AFK_USER_SETTINGS (the settings
-file to read and edit), REPOKIT_AFK_SCHTASKS (the scheduler program).
+file to read and edit).
 
 Exit codes: 0 done; 1 a step failed; 2 refused (nothing changed).
 """
@@ -68,8 +71,6 @@ BLOCKS = HOME / "blocks.jsonl"
 FAULTS = HOME / "faults.log"
 FILES = ["afk.py", "afk_hook.py", "afk_snapshot.py", "repokit_config.py"]
 DEFAULT_POLICY = "afk_policy.default.json"
-TASK = "repokit-afk-snapshot"
-MAX_AGE_MIN = 20
 PREFIX = afk_snapshot.PREFIX
 
 
@@ -204,21 +205,7 @@ CANNED = [("Bash", "rm -rf build && echo done", 2), ("PowerShell", "Remove-Item 
 
 # ---- install / uninstall -------------------------------------------------------------
 
-def scheduler_command(action):
-    if os.environ.get("PYTEST_CURRENT_TEST") and not os.environ.get("REPOKIT_AFK_SCHTASKS"):
-        # A test that forgot its stub must not create or delete a real task.
-        raise OSError("refusing to call the real scheduler under pytest; set REPOKIT_AFK_SCHTASKS to a stub")
-    exe = pathlib.Path(sys.executable)
-    quiet = exe.with_name("pythonw.exe")  # no console window every 15 minutes
-    runner = quiet if quiet.is_file() else exe
-    prog = os.environ.get("REPOKIT_AFK_SCHTASKS") or "schtasks"
-    if action == "create":
-        return [prog, "/Create", "/F", "/SC", "MINUTE", "/MO", "15", "/TN", TASK,
-                "/TR", f'"{runner}" -I "{HOME / "afk.py"}" snapshot']
-    return [prog, "/Delete", "/F", "/TN", TASK]
-
-
-def install(schedule=True):
+def install():
     HOME.mkdir(parents=True, exist_ok=True)
     for name in FILES:
         shutil.copy2(HERE / name, HOME / name)
@@ -251,16 +238,7 @@ def install(schedule=True):
     if bad:
         say("afk: FAILED: the installed hook does not behave: " + "; ".join(bad))
         return 1
-    if sys.platform == "win32" and schedule:
-        r = subprocess.run(scheduler_command("create"), capture_output=True, text=True, errors="replace",
-                           creationflags=no_window_flags())
-        if r.returncode:
-            say(f"afk: FAILED: the snapshot task: {(r.stdout + r.stderr).strip()[:200]}")
-            return 1
-        say(f"  the snapshot timer: the scheduled task {TASK!r}, every 15 minutes")
-    else:
-        line = f'*/15 * * * * "{sys.executable}" -I "{HOME / "afk.py"}" snapshot'
-        say(f"  the snapshot timer: not set up here; add this line with `crontab -e`:\n    {line}")
+    say("  snapshots: one when you arm and one at morning, of every enrolled repository")
     say("installed. Next: `afk.py enroll` in each project, then deny Edit and Write on "
         f"{HOME} in your settings so a session cannot disarm itself.")
     return 0
@@ -301,10 +279,6 @@ def uninstall():
             say(f"  the hook's registration removed (copy of the settings before: {backup})")
         else:
             say("  the hook was not registered")
-    if sys.platform == "win32":
-        r = subprocess.run(scheduler_command("delete"), capture_output=True, text=True, errors="replace",
-                           creationflags=no_window_flags())
-        say(f"  the snapshot task: {'removed' if r.returncode == 0 else 'not found'}")
     say(f"uninstalled. The files in {HOME} are kept (projects, logs, backups); remove them yourself if you want.")
     return 0
 
@@ -432,24 +406,14 @@ def arm(now, level):
         reasons.append("the hook does not behave")
     if not repos():
         reasons.append("nothing is enrolled (run: afk.py enroll in a project)")
-    for repo in repos():
-        rows = afk_snapshot.snapshots(repo)
-        if not rows:
-            say(f"  {repo}: no snapshot at all")
-            reasons.append(f"{repo} has no snapshot (is the timer running?)")
-            continue
-        age = (now - afk_snapshot.last_run(repo)) / 60
-        say(f"  {repo}: the snapshot tool last ran {age:.0f} min ago; newest snapshot {rows[0][0][len(PREFIX):]}")
-        if age >= MAX_AGE_MIN:
-            reasons.append(f"{repo}: the snapshot tool last ran {age:.0f} min ago (the limit is {MAX_AGE_MIN}; is the timer running?)")
     if reasons:
         say("afk: REFUSED, nothing set: " + "; ".join(reasons))
         return 2
-    for repo in repos():
+    for repo in repos():  # the last known good state: what morning compares against
         afk_snapshot.save(repo, out=sys.stdout)
     state = {"armed_at": now, "armed_at_text": datetime.datetime.fromtimestamp(now).isoformat(timespec="seconds"),
              "level": level, "snapshots": {r: (afk_snapshot.snapshots(r) or [[None]])[0][0] for r in repos()},
-             "settings": None}
+             "heads": {r: afk_snapshot.head(r) for r in repos()}, "settings": None}
 
     write_flag(state)  # first: if anything below fails, morning still knows what to undo
     if rules:
@@ -508,6 +472,42 @@ def _since(path, armed_at, parse):
     return out
 
 
+def commits_since(repo, arm_head):
+    """(report lines, span): the commits made since arm, and the git log range
+    that holds them (None when there are none to read). arm_head is the HEAD
+    arm recorded: a sha, None (no commit yet at arm), or False (not recorded)."""
+    now_head = afk_snapshot.head(repo)
+    if arm_head is False:
+        return "commits since arm: not recorded at arm time", None
+    if now_head is None or arm_head == now_head:
+        return "commits since arm: none", None
+    if arm_head is None:
+        span = [now_head]
+    else:
+        base = afk_snapshot.text(afk_snapshot.git(repo, ["merge-base", arm_head, now_head], check=False))
+        if base != arm_head:
+            return (f"commits since arm: HEAD no longer descends from the arm-time HEAD (history rewritten?): "
+                    f"at arm {arm_head[:12]}, now {now_head[:12]}"), None
+        span = [f"{arm_head}..{now_head}"]
+    lines = afk_snapshot.text(afk_snapshot.git(repo, ["log", "--oneline", "--no-decorate", *span],
+                                               check=False)).splitlines()
+    return f"commits since arm: {len(lines)}" + "".join(f"\n  {line}" for line in lines), span
+
+
+def files_in_several_commits(repo, span):
+    """[(path, [short shas, oldest first])] for every file more than one
+    commit in span changed: where two sessions may have written over each
+    other, so the first places to read. Most commits first, then by path."""
+    out = afk_snapshot.text(afk_snapshot.git(
+        repo, ["log", "--reverse", "--no-renames", "--name-only", "--format=%x00%h", *span], check=False))
+    touched = {}
+    for block in out.split("\0")[1:]:
+        sha, *paths = [line for line in block.splitlines() if line.strip()]
+        for p in dict.fromkeys(paths):
+            touched.setdefault(p, []).append(sha)
+    return sorted(((p, s) for p, s in touched.items() if len(s) > 1), key=lambda x: (-len(x[1]), x[0]))
+
+
 def morning(now, use_backup=None):
     if not FLAG.exists():
         say("afk: not armed; nothing to report")
@@ -560,21 +560,35 @@ def morning(now, use_backup=None):
     for _, f in faults:
         say(f"  {f[:160]}")
     say("\n--- the morning snapshot")
+    heads = state.get("heads") or {}
     for repo, start in (state.get("snapshots") or {}).items():
         try:  # one repository's trouble never stops the report, nor the disarm
             afk_snapshot.save(repo)
+            say(f"\n--- {repo}")
+            report, span = commits_since(repo, heads.get(repo, False))
+            say("  " + report.replace("\n", "\n  "))
+            if span:
+                several = files_in_several_commits(repo, span)
+                say(f"  files changed by more than one commit since arm (read these first for collisions): {len(several)}"
+                    + "".join(f"\n    {p}  ({len(s)} commits: {' '.join(s)})" for p, s in several))
             rows = afk_snapshot.snapshots(repo)
-            taken = [r[0][len(PREFIX):] for r in reversed(rows) if r[1] >= armed_at]
-            say(f"\n--- {repo}: {len(taken)} snapshot(s) while armed: {', '.join(taken) or 'none'}")
             end = rows[0][0] if rows else None
             if start and end and start != end:
+                added = afk_snapshot.text(afk_snapshot.git(
+                    repo, ["diff", "--name-only", "--no-renames", "--diff-filter=A", start, end], check=False)).splitlines()
+                say(f"  files added since arm: {len(added)}" + "".join(f"\n    {f}" for f in added))
+                deleted = afk_snapshot.text(afk_snapshot.git(
+                    repo, ["diff", "--name-only", "--no-renames", "--diff-filter=D", start, end], check=False)).splitlines()
+                say(f"  files deleted since arm: {len(deleted)}" + "".join(f"\n    {f}" for f in deleted))
                 stat = afk_snapshot.text(afk_snapshot.git(repo, ["diff", "--stat", start, end], check=False))
                 say(f"  changed since arm time ({start[len(PREFIX):]} -> {end[len(PREFIX):]}):\n  "
                     + (stat.replace("\n", "\n  ") or "(no difference)"))
             else:
-                say("  nothing changed since arm time")
+                say("  nothing changed in the working tree since arm time")
+            afk_snapshot.prune(repo)
         except Exception as e:
             say(f"\n--- {repo}: FAILED: {type(e).__name__}: {e}")
+    say("\nFor the story behind these lists, run /recap-catchmeup in a Claude Code session.")
     HISTORY.mkdir(parents=True, exist_ok=True)
     kept = HISTORY / f"ARMED.{stamp(armed_at or now)}"
     os.replace(FLAG, kept)
@@ -582,15 +596,15 @@ def morning(now, use_backup=None):
     return 0
 
 
-def status(now):
+def status():
     say(f"{'ARMED' if FLAG.exists() else 'not armed'} ({HOME})")
     ok, why = hook_registered()
     say(f"  the hook: {why}")
     for repo in repos():
         rows = afk_snapshot.snapshots(repo)
-        last = afk_snapshot.last_run(repo)
-        say(f"  {repo}: " + (f"last run {(now - last) / 60:.0f} min ago, newest snapshot {rows[0][0][len(PREFIX):]}"
-                             if rows and last else "no snapshot"))
+        say(f"  {repo}: " + (f"newest snapshot {rows[0][0][len(PREFIX):]} "
+                             f"(taken {datetime.datetime.fromtimestamp(rows[0][1]):%Y-%m-%d %H:%M})"
+                             if rows else "no snapshot yet (arm takes one)"))
     if not repos():
         say("  nothing enrolled")
     return 0
@@ -599,8 +613,7 @@ def status(now):
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="afk.py", description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
-    i = sub.add_parser("install")
-    i.add_argument("--no-schedule", action="store_true")
+    sub.add_parser("install")
     sub.add_parser("uninstall")
     for name in ("enroll", "unenroll"):
         e = sub.add_parser(name)
@@ -617,7 +630,7 @@ def main(argv=None):
     now = a.now if a.now is not None else time.time()
     try:
         if a.cmd == "install":
-            return install(schedule=not a.no_schedule)
+            return install()
         if a.cmd == "uninstall":
             return uninstall()
         if a.cmd in ("enroll", "unenroll"):
@@ -628,7 +641,7 @@ def main(argv=None):
             return morning(now, a.use_backup)
         if a.cmd == "snapshot":
             return snapshot()
-        return status(now)
+        return status()
     except (OSError, ValueError, afk_snapshot.GitError) as e:
         say(f"afk: FAILED: {e}")
         return 1

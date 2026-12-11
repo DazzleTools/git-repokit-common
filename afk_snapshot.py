@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""afk_snapshot.py -- timed snapshots of a project's working trees, safe beside live sessions.
+"""afk_snapshot.py -- snapshots of a project's working trees, safe beside live sessions.
 
     python -I afk_snapshot.py save [--repo PATH]... [--max-mb N] [--no-prune] [--dry-run]
     python -I afk_snapshot.py list [--repo PATH]...
@@ -20,9 +20,6 @@ ignores respected) as one commit under refs/afk-snapshots/<stamp>:
 - Files are stored as their raw bytes (no line-ending conversion), so a
   restore gives back exactly the bytes that were on disk, CRLF and LF alike.
 - Nothing is written when the tree is the same as the newest snapshot's.
-- Every save that is not a dry run, unchanged ones included, records its run
-  in the git directory's afk-snapshot.last (JSON: checked_at, tree,
-  snapshot, result), so a quiet repository can be told from a stopped timer.
 - The commit is never signed (a signing prompt would stall an unattended
   run) and carries the identity afk-snapshot <afk-snapshot@localhost>.
 - Files over --max-mb (default 100) and nested repositories are left out,
@@ -45,7 +42,6 @@ Exit codes: 0 done (including "unchanged"); 1 a git step failed; 2 refused.
 """
 import argparse
 import datetime
-import json
 import os
 import pathlib
 import subprocess
@@ -61,7 +57,6 @@ IDENTITY = {"GIT_AUTHOR_NAME": "afk-snapshot", "GIT_AUTHOR_EMAIL": "afk-snapshot
             "GIT_COMMITTER_NAME": "afk-snapshot", "GIT_COMMITTER_EMAIL": "afk-snapshot@localhost"}
 KEEP_ALL_HOURS = 48
 KEEP_DAILY_DAYS = 14
-HEARTBEAT = "afk-snapshot.last"
 
 
 class GitError(Exception):
@@ -74,7 +69,7 @@ def git(repo, args, env=None, data=None, check=True):
     e = repokit_config.sanitized_git_env()
     e.update(env or {})
     p = subprocess.run(["git", "-C", str(repo), *args], input=data, capture_output=True, env=e,
-                       creationflags=repokit_config.no_window_flags())  # no window per git call from the timer
+                       creationflags=repokit_config.no_window_flags())  # no window per git call from a windowless parent
     if check and p.returncode:
         raise GitError(f"git {' '.join(args[:3])} exited {p.returncode}: "
                        f"{p.stderr.decode('utf-8', 'replace').strip()[:300]}")
@@ -158,33 +153,6 @@ def hash_raw(repo, paths, env):
     return result
 
 
-def heartbeat(repo, tree, ref, result):
-    """Records that a save ran, in the git directory (never the working tree):
-    an unchanged tree writes no ref, so the newest ref's age cannot tell a
-    quiet repository from a stopped timer; this record can."""
-    gitdir = text(git(repo, ["rev-parse", "--absolute-git-dir"]))
-    record = {"checked_at": int(time.time()), "tree": tree, "snapshot": ref, "result": result}
-    tmp = os.path.join(gitdir, HEARTBEAT + ".tmp")
-    with open(tmp, "w", encoding="utf-8") as fh:
-        json.dump(record, fh)
-    os.replace(tmp, os.path.join(gitdir, HEARTBEAT))
-
-
-def last_run(repo):
-    """When this tool last ran on repo: the later of its newest snapshot and
-    its run record. (unix time or None)."""
-    rows = snapshots(repo)
-    best = rows[0][1] if rows else None
-    try:
-        gitdir = text(git(repo, ["rev-parse", "--absolute-git-dir"]))
-        with open(os.path.join(gitdir, HEARTBEAT), encoding="utf-8") as fh:
-            checked = int(json.load(fh)["checked_at"])
-        best = checked if best is None else max(best, checked)
-    except (OSError, ValueError, KeyError, TypeError, GitError):
-        pass
-    return best
-
-
 def save(repo, max_mb=100, dry_run=False, out=sys.stdout):
     """Returns (status, ref or None): status is 'saved', 'unchanged' or 'dry-run'."""
     repo = pathlib.Path(repo)
@@ -217,8 +185,6 @@ def save(repo, max_mb=100, dry_run=False, out=sys.stdout):
         tree = text(git(repo, ["write-tree"], env=env))
         newest = snapshots(repo)
         if newest and newest[0][3] == tree:
-            if not dry_run:
-                heartbeat(repo, tree, newest[0][0], "unchanged")
             print(f"{repo}: unchanged since {newest[0][0][len(PREFIX):]} (tree {tree[:12]}); no snapshot written", file=out)
             for p, why in skipped:  # still said: these files have no snapshot at all
                 print(f"  left out: {os.fsdecode(p)} ({why})", file=out)
@@ -241,7 +207,6 @@ def save(repo, max_mb=100, dry_run=False, out=sys.stdout):
                 break
         else:
             raise GitError("no free snapshot ref name")
-        heartbeat(repo, tree, ref, "saved")
         print(f"{repo}: saved {ref} ({len(lines)} files, tree {tree[:12]}, {len(skipped)} left out) in {took:.1f} s", file=out)
         for p, why in skipped:
             print(f"  left out: {os.fsdecode(p)} ({why})", file=out)

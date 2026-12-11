@@ -6,7 +6,6 @@ always passes --to. No real repository is touched.
 """
 import hashlib
 import io
-import json
 import os
 import subprocess
 import sys
@@ -85,18 +84,13 @@ def test_snapshot_under_a_held_index_lock_leaves_the_index_alone(work):
     assert git(work, "log", "-1", "--format=%an <%ae>", refs(work)[0]) == "afk-snapshot <afk-snapshot@localhost>"
 
 
-def test_unchanged_tree_writes_no_ref_but_records_the_run(work):
+def test_unchanged_tree_writes_nothing(work):
     cli("save", "--repo", str(work))
     first = refs(work)
-    beat = work / ".git" / snap.HEARTBEAT
-    first_beat = json.loads(beat.read_text(encoding="utf-8"))
-    time.sleep(1.1)
+    gitdir_before = sorted(p.name for p in (work / ".git").iterdir())
     code, out = cli("save", "--repo", str(work))
     assert code == 0 and "unchanged" in out and refs(work) == first
-    rec = json.loads(beat.read_text(encoding="utf-8"))
-    assert rec["result"] == "unchanged" and rec["checked_at"] > first_beat["checked_at"] and rec["snapshot"] == first[0]
-    assert not (work / snap.HEARTBEAT).exists(), "the run record lives in the git directory, never the working tree"
-    assert snap.last_run(work) == rec["checked_at"]
+    assert sorted(p.name for p in (work / ".git").iterdir()) == gitdir_before, "no run record or other file is left"
     (work / "lf.txt").write_bytes(b"changed again\n")
     cli("save", "--repo", str(work))
     assert len(refs(work)) == 2
@@ -136,17 +130,16 @@ def test_size_limit_and_nested_repositories_are_left_out_and_named(work):
     assert not any(n.startswith("nested") for n in names) and "nested/ (a nested repository)" in body
 
 
-def test_dry_run_writes_no_ref_object_or_run_record(work):
+def test_dry_run_writes_no_ref_or_object(work):
     cli("save", "--repo", str(work))
-    beat = work / ".git" / snap.HEARTBEAT
-    before_refs, before_objects, before_beat = refs(work), git(work, "count-objects", "-v"), beat.read_bytes()
+    before_refs, before_objects = refs(work), git(work, "count-objects", "-v")
     (work / "dry.txt").write_bytes(b"dry run\n")
     code, out = cli("save", "--repo", str(work), "--dry-run")
     assert code == 0 and "DRY RUN" in out
     assert refs(work) == before_refs and git(work, "count-objects", "-v") == before_objects
     (work / "dry.txt").unlink()
     code, out = cli("save", "--repo", str(work), "--dry-run")
-    assert "unchanged" in out and beat.read_bytes() == before_beat
+    assert "unchanged" in out
 
 
 def test_a_repository_with_no_commit_yet(tmp_path):
@@ -181,7 +174,7 @@ def test_prune_keeps_two_days_then_one_a_day_to_fourteen(tmp_path):
     assert sorted(refs(p)) == sorted(keep)
 
 
-# ---- no console window per git call: the timer runs under pythonw, which has no console ----
+# ---- no console window per git call when the parent has no console of its own (pythonw, a hook) ----
 
 def test_every_git_call_asks_for_no_console_window(tmp_path, monkeypatch):
     import repokit_config
@@ -217,7 +210,7 @@ def test_every_subprocess_call_in_the_afk_tools_passes_creationflags():
                     and node.func.attr in ("run", "Popen", "call", "check_call", "check_output")
                     and not any(k.arg == "creationflags" for k in node.keywords)):
                 missing.append(f"{name}:{node.lineno}")
-    assert not missing, f"a subprocess call without creationflags opens a window from the timer: {missing}"
+    assert not missing, f"a subprocess call without creationflags opens a window from a windowless parent: {missing}"
 
 
 def test_a_folder_that_is_not_a_work_tree_is_refused(tmp_path):
